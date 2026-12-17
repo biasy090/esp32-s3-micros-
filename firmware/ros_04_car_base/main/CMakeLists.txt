@@ -1,0 +1,10 @@
+idf_component_register(SRCS "main.c"
+                            "motor_hal.c"
+                            "encoder_hal.c"
+                            "speed_loop.c"
+                            "kinematics.c"
+                            "battery_mon.c"
+                            "buzzer_hal.c"
+                            "battery_guard.c"
+                    INCLUDE_DIRS "."
+                    REQUIRES driver esp_driver_pcnt esp_timer esp_adc esp_wifi pid_ctrl micro_ros_espidf_component)

@@ -1,0 +1,3 @@
+dependencies:
+  bdc_motor: "^0.1.0"
+  pid_ctrl: "^0.1.1"

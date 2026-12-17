@@ -53,3 +53,19 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# ESP-IDF build artifacts & local config
+build/
+managed_components/
+dependencies.lock
+sdkconfig
+sdkconfig.old
+sdkconfig.*.local
+
+# firmware / python artifacts
+*.bin
+*.elf
+*.map
+__pycache__/
+*.pyc
+.DS_Store
