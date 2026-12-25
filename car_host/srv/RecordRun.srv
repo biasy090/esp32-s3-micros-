@@ -1,0 +1,14 @@
+# 一次 Action 任务结束时由 mission 提交给 recorder 的整轮结果
+int32 repeats
+float64 dist_m
+float64 scale
+string status          # succeeded / aborted / canceled
+string summary
+int64 started_at_ms
+int64 finished_at_ms
+StageResult[] stages
+---
+# 写线程事务提交成功后才返回 ok=true
+bool ok
+int64 run_id
+string message

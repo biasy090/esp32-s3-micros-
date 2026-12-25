@@ -1,0 +1,20 @@
+# Goal: run the S1~S6 acceptance sequence one or more times.
+# S1 前移 -> S2 左横移 -> S3 右横移 -> S4 后退回原点 -> S5 原地左转360° -> S6 原地右转360°
+int32 repeats        # <=0 -> 1; max 20
+float64 dist_m       # <=0 -> 0.50 m
+float64 scale        # <=0 -> 1.0 (all speeds multiplied by this)
+---
+# Result
+bool success
+string summary
+---
+# Feedback
+int32 run_idx
+int32 repeats
+int32 stage_no
+string stage_name
+float64 progress     # toward target: m for S1~S4, rad for S5/S6
+float64 fwd
+float64 lat
+float64 dyaw_deg
+float64 elapsed_s

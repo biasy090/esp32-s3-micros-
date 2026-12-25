@@ -1,0 +1,14 @@
+int32 run_idx
+int32 stage_no
+string name
+string target_desc
+string actual_desc
+float64 target_value
+float64 actual_value
+string unit
+float64 elapsed_s
+float64 end_x
+float64 end_y
+float64 end_yaw_deg
+bool ok
+bool aborted

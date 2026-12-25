@@ -1,0 +1,40 @@
+car_gateway:
+  ros__parameters:
+    odom_timeout_s: 0.3
+    token_lease_s: 0.3
+    max_cmd_lease_s: 1.0
+    min_cmd_lease_s: 0.05
+    max_vxy: 0.6
+    max_wz: 2.0
+    publish_hz: 20.0
+
+car_recorder:
+  ros__parameters:
+    db_path: "~/esp32_ros/data/car.db"
+    sample_hz: 10.0
+    ring_seconds: 30.0
+    batch_ms: 100
+    wal_checkpoint_bytes: 8388608
+    cache_size_kb: 8000
+    busy_timeout_ms: 5000
+    odom_stale_ms: 300
+    stale_confirm_count: 2
+    stale_rearm_s: 1.0
+    record_wait_ms: 250
+    queue_max: 1024
+    record_service: "/car_recorder/record_run"
+
+car_mission:
+  ros__parameters:
+    cmd_period_s: 0.05
+    cmd_lease_s: 0.30
+    settle_s: 0.60
+    turn_lead_s: 0.18
+    odom_timeout_s: 0.50
+    feedback_period_s: 0.10
+    prime_origin: true
+    prime_s: 0.12
+    prime_settle_s: 0.25
+    record_enabled: true
+    record_service: "/car_recorder/record_run"
+    record_timeout_s: 0.30

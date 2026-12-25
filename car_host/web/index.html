@@ -1,0 +1,970 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>car_host · M3 控制台</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1628;
+    --panel2: #111c33;
+    --line: #1e2d4a;
+    --text: #e6eefc;
+    --muted: #8899b5;
+    --cyan: #38bdf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --violet: #a78bfa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); }
+  body {
+    background:
+      radial-gradient(1200px 600px at 10% -10%, rgba(56,189,248,.10), transparent 55%),
+      radial-gradient(900px 500px at 110% 10%, rgba(167,139,250,.08), transparent 50%),
+      var(--bg);
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1480px; margin: 0 auto; padding: 18px 18px 40px; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 4px 2px 16px;
+  }
+  .brand h1 { margin: 0; font-size: 21px; letter-spacing: .2px; font-weight: 700; }
+  .brand h1 span { color: var(--cyan); }
+  .brand p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap;
+  }
+  .pill b { color: var(--text); font-weight: 600; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #475569; display: inline-block; }
+  .pill.ok .dot { background: var(--green); box-shadow: 0 0 8px rgba(52,211,153,.7); }
+  .pill.bad .dot { background: var(--red); box-shadow: 0 0 8px rgba(248,113,113,.6); }
+  .pill.warn .dot { background: var(--amber); box-shadow: 0 0 8px rgba(251,191,36,.6); }
+  .pill.ok b { color: var(--green); }
+  .pill.bad b { color: var(--red); }
+  .pill.warn b { color: var(--amber); }
+
+  .grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px; align-items: start; }
+  .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .card {
+    background: linear-gradient(180deg, rgba(18,29,52,.94), rgba(12,20,36,.96));
+    border: 1px solid var(--line); border-radius: 14px; padding: 14px 15px 15px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.22); min-width: 0;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 11px; }
+  .card-head h2 { margin: 0; font-size: 13px; letter-spacing: .6px; color: #b7c7e4; font-weight: 650; text-transform: uppercase; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  .pose-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+  .metric { background: rgba(7,11,20,.55); border: 1px solid rgba(30,45,74,.75); border-radius: 10px; padding: 9px 10px; min-width: 0; }
+  .metric .k { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+  .metric .v { font-family: var(--mono); font-size: 19px; font-weight: 650; letter-spacing: -.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .metric .v small { font-size: 11px; color: var(--muted); font-weight: 500; margin-left: 2px; }
+  .metric.small .v { font-size: 14px; }
+  .subrow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 9px; font-size: 12px; color: var(--muted); }
+  .subrow span b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+
+  .form-row { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin-bottom: 10px; }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+  input[type=number] {
+    width: 100%; background: #070d1a; border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 7px 8px; font-family: var(--mono); font-size: 13px; outline: none;
+  }
+  input[type=number]:focus { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(56,189,248,.15); }
+  .btn {
+    border: 1px solid var(--line); background: #14213a; color: var(--text); border-radius: 9px;
+    padding: 8px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: var(--sans);
+    transition: .15s background, .15s border-color, .15s transform; user-select: none;
+  }
+  .btn:hover:not(:disabled) { background: #1a2b4a; border-color: #2f476f; }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn:disabled { opacity: .42; cursor: not-allowed; }
+  .btn.primary { background: linear-gradient(180deg, #0e7490, #0b5f78); border-color: #22a7c9; }
+  .btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, #0f86a8, #0d6f8d); }
+  .btn.danger { background: #4a1820; border-color: #8a3341; color: #ffd9de; }
+  .btn.danger:hover:not(:disabled) { background: #641e2a; border-color: #b84557; }
+  .btn.ghost { background: transparent; }
+  .btn.small { padding: 5px 8px; font-size: 11.5px; border-radius: 7px; }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .mission-badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 650; border: 1px solid var(--line); background: #101b31; color: var(--muted);
+  }
+  .mission-badge.running, .mission-badge.starting { color: var(--cyan); border-color: rgba(56,189,248,.45); background: rgba(56,189,248,.08); }
+  .mission-badge.terminated.ok, .mission-badge.success { color: var(--green); border-color: rgba(52,211,153,.4); background: rgba(52,211,153,.08); }
+  .mission-badge.cancel_requested { color: var(--amber); border-color: rgba(251,191,36,.4); background: rgba(251,191,36,.08); }
+  .mission-badge.cancel_unconfirmed, .mission-badge.fail { color: var(--red); border-color: rgba(248,113,113,.45); background: rgba(248,113,113,.08); }
+
+  .progress-outer { height: 9px; border-radius: 99px; background: #0a1223; border: 1px solid #1b2a45; overflow: hidden; margin: 8px 0 8px; }
+  .progress-inner { height: 100%; width: 0%; background: linear-gradient(90deg, #0ea5e9, #34d399); transition: width .25s ease; border-radius: 99px; }
+  .mission-sub { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 7px; margin: 8px 0; }
+  .mini { background: rgba(7,11,20,.55); border: 1px solid rgba(30,45,74,.7); border-radius: 8px; padding: 7px 8px; min-width: 0; }
+  .mini .k { color: var(--muted); font-size: 10.5px; }
+  .mini .v { font-family: var(--mono); font-size: 12.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  pre.summary {
+    margin: 8px 0 0; max-height: 190px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+    background: #070d1a; border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px;
+    font-family: var(--mono); font-size: 11px; line-height: 1.55; color: #bed0eb;
+  }
+  .errbox { color: #fecaca; background: rgba(248,113,113,.08); border: 1px solid rgba(248,113,113,.35); border-radius: 8px; padding: 7px 9px; font-size: 12px; margin-top: 8px; display: none; }
+
+  .dpad { display: grid; grid-template-columns: repeat(3, 78px); grid-template-rows: repeat(3, 46px); gap: 7px; justify-content: center; margin: 6px 0 10px; }
+  .dpad .btn { width: 100%; height: 100%; padding: 0; font-size: 12px; touch-action: none; }
+  .dpad .btn.active { background: #0e7490; border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(56,189,248,.2) inset; }
+  .dpad .spacer { visibility: hidden; }
+  .stop-wide { width: 100%; padding: 11px; font-size: 14px; letter-spacing: .4px; }
+
+  .trail-wrap { position: relative; }
+  canvas#trailCanvas { display: block; width: 100%; height: 270px; background: #070d1a; border: 1px solid var(--line); border-radius: 10px; }
+  .trail-meta { position: absolute; left: 10px; top: 9px; font-family: var(--mono); font-size: 11px; color: var(--muted); background: rgba(7,11,20,.72); padding: 3px 6px; border-radius: 6px; pointer-events: none; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th, td { padding: 7px 8px; text-align: left; border-bottom: 1px solid rgba(30,45,74,.7); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; background: rgba(7,11,20,.45); position: sticky; top: 0; }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; font-family: var(--mono); }
+  tbody tr:hover { background: rgba(56,189,248,.045); }
+  .status-tag { display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 650; background: #16243d; color: #a9bbd8; }
+  .status-tag.succeeded { color: var(--green); background: rgba(52,211,153,.1); }
+  .status-tag.aborted { color: var(--red); background: rgba(248,113,113,.1); }
+  .status-tag.canceled { color: var(--amber); background: rgba(251,191,36,.1); }
+  .empty { color: var(--muted); font-size: 12px; padding: 12px 4px; }
+  .incident-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+  .incident { border: 1px solid rgba(30,45,74,.8); background: rgba(7,11,20,.4); border-radius: 8px; padding: 7px 9px; font-size: 11.5px; }
+  .incident .top { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+  .incident .kind { color: #fca5a5; font-weight: 650; }
+  .incident .detail { color: #aebfd9; word-break: break-word; }
+  .detail-panel { margin-top: 10px; display: none; }
+  .detail-panel.show { display: block; }
+  .summary-line { margin: 0 0 8px; color: #bed0eb; font-size: 12px; line-height: 1.5; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%) translateY(12px);
+    background: #101d35; border: 1px solid #2c446a; color: var(--text); padding: 10px 14px; border-radius: 10px;
+    font-size: 12.5px; box-shadow: 0 12px 32px rgba(0,0,0,.45); opacity: 0; pointer-events: none;
+    transition: .2s opacity, .2s transform; max-width: min(92vw, 620px); z-index: 99; line-height: 1.5;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.error { border-color: #9b3e4d; }
+  #toast.warn { border-color: #8a6a25; }
+
+  .stale-dim { opacity: .55; filter: saturate(.65); transition: opacity .2s; }
+  .stale-note { display: none; color: var(--amber); font-size: 11.5px; margin-left: 6px; }
+  .stale-note.show { display: inline; }
+  footer { margin-top: 16px; color: #64748b; font-size: 11px; line-height: 1.6; text-align: center; }
+  @media (max-width: 1000px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .wrap { padding: 12px 10px 28px; }
+    .pose-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .form-row { grid-template-columns: 1fr 1fr; }
+    .mission-sub { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>car_host <span>· M3 控制台</span></h1>
+      <p>ESP32-S3 四轮全向底盘 / ROS 2 Humble · C++17 网关 + Action + SQLite 黑匣子</p>
+    </div>
+    <div class="pills">
+      <span class="pill bad" id="pillWeb"><span class="dot"></span><span>页面↔car_web</span><b id="webLinkText">连接中…</b></span>
+      <span class="pill bad" id="pillRobot"><span class="dot"></span><span>car_web↔机器人</span><b id="robotLinkText">未知</b></span>
+      <span class="pill" id="pillBattery"><span class="dot"></span><span>电池</span><b id="batteryText">--</b></span>
+      <span class="pill bad" id="pillFault" style="display:none"><span class="dot"></span><b>FAULT 锁存</b></span>
+      <span class="pill"><span>WS 客户端</span><b id="wsClientsText">0/4</b></span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="col">
+      <section class="card">
+        <div class="card-head">
+          <h2>实时遥测</h2>
+          <span class="muted"><span class="stale-note" id="staleNote">数据已过期</span><span id="lastUpdate">等待数据…</span></span>
+        </div>
+        <div id="telemetryBody">
+          <div class="pose-grid">
+            <div class="metric"><div class="k">X</div><div class="v mono"><span id="xVal">--</span><small>m</small></div></div>
+            <div class="metric"><div class="k">Y</div><div class="v mono"><span id="yVal">--</span><small>m</small></div></div>
+            <div class="metric"><div class="k">YAW</div><div class="v mono"><span id="yawVal">--</span><small>°</small></div></div>
+          </div>
+          <div class="pose-grid" style="margin-top:8px">
+            <div class="metric small"><div class="k">vx</div><div class="v mono"><span id="vxVal">--</span><small>m/s</small></div></div>
+            <div class="metric small"><div class="k">vy</div><div class="v mono"><span id="vyVal">--</span><small>m/s</small></div></div>
+            <div class="metric small"><div class="k">wz</div><div class="v mono"><span id="wzVal">--</span><small>rad/s</small></div></div>
+          </div>
+          <div class="subrow">
+            <span>odom <b id="odomHz">--</b> Hz</span>
+            <span>odom age <b id="odomAge">--</b> ms</span>
+            <span>status <b id="statusVal">--</b></span>
+            <span>status age <b id="statusAge">--</b> ms</span>
+            <span>电压 <b id="voltVal">--</b> V</span>
+            <span>低电 <b id="lowBat">--</b></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>六段回原点验收</h2>
+          <span class="mission-badge" id="missionBadge">待命</span>
+        </div>
+        <div class="form-row">
+          <label class="field">轮数 repeats<input id="inpRepeats" type="number" min="1" max="20" step="1" value="1"></label>
+          <label class="field">平移距离 dist_m<input id="inpDist" type="number" min="0.05" max="2" step="0.05" value="0.5"></label>
+          <label class="field">速度倍率 scale<input id="inpScale" type="number" min="0.2" max="2" step="0.1" value="1.0"></label>
+        </div>
+        <div class="btn-row">
+          <button class="btn primary" id="btnStartMission">开始验收</button>
+          <button class="btn" id="btnCancelMission" disabled>取消任务</button>
+          <button class="btn danger" id="btnStopTop">急停 / 收回令牌</button>
+          <span class="muted" id="missionHint">S1 前移 → S2 左移 → S3 右移 → S4 后退 → S5 左转 360° → S6 右转 360°</span>
+        </div>
+        <div class="progress-outer"><div class="progress-inner" id="missionProgress"></div></div>
+        <div class="mission-sub">
+          <div class="mini"><div class="k">阶段</div><div class="v" id="mStage">--</div></div>
+          <div class="mini"><div class="k">进度</div><div class="v" id="mProgressVal">--</div></div>
+          <div class="mini"><div class="k">用时</div><div class="v" id="mElapsed">--</div></div>
+        </div>
+        <div class="mission-sub" style="margin-top:0">
+          <div class="mini"><div class="k">轮次</div><div class="v" id="mRunIdx">--</div></div>
+          <div class="mini"><div class="k">目标</div><div class="v" id="mGoal">--</div></div>
+          <div class="mini"><div class="k">终态确认</div><div class="v" id="mTerminal">--</div></div>
+        </div>
+        <div class="errbox" id="missionError"></div>
+        <pre class="summary" id="missionSummary">暂无执行记录。</pre>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>手动控制</h2>
+          <span class="muted">按住移动，松开归零 · 与验收任务互斥</span>
+        </div>
+        <div class="dpad" id="dpad">
+          <button class="btn" data-vx="0" data-vy="0" data-wz="0.6">↺ 左旋</button>
+          <button class="btn" data-vx="0.2" data-vy="0" data-wz="0">▲ 前进</button>
+          <button class="btn" data-vx="0" data-vy="0" data-wz="-0.6">右旋 ↻</button>
+          <button class="btn" data-vx="0" data-vy="0.2" data-wz="0">◀ 左移</button>
+          <button class="btn" data-vx="0" data-vy="0" data-wz="0">■ 停止</button>
+          <button class="btn" data-vx="0" data-vy="-0.2" data-wz="0">右移 ▶</button>
+          <span class="spacer"></span>
+          <button class="btn" data-vx="-0.2" data-vy="0" data-wz="0">▼ 后退</button>
+          <span class="spacer"></span>
+        </div>
+        <button class="btn danger stop-wide" id="btnStop">急停 / 收回令牌</button>
+        <div class="muted" style="margin-top:8px; line-height:1.55">
+          急停只确认“取消与 revoke 请求已发出”；物理停止由网关 300ms 租约 + 固件 300ms 看门狗兜底，网页无法实时证明车已停。
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>位姿轨迹</h2>
+          <div class="btn-row"><span class="muted" id="trailCount">0 点</span><button class="btn small ghost" id="btnClearTrail">清空轨迹</button></div>
+        </div>
+        <div class="trail-wrap">
+          <canvas id="trailCanvas"></canvas>
+          <div class="trail-meta" id="trailMeta">x --, y --</div>
+        </div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card">
+        <div class="card-head">
+          <h2>历史统计</h2>
+          <div class="btn-row">
+            <label class="muted">最近 <input id="inpLast" type="number" min="1" max="100" value="20" style="width:58px; padding:3px 5px; font-size:11px"> 轮</label>
+            <button class="btn small" id="btnRefresh">刷新</button>
+          </div>
+        </div>
+        <div class="muted" id="statsMeta" style="margin-bottom:8px">仅统计 status=succeeded 的轮次。</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>阶段</th><th class="num">n</th><th class="num">目标</th><th class="num">实测均值</th><th class="num">σ</th><th class="num">最大|误差|</th><th class="num">均用时</th></tr>
+            </thead>
+            <tbody id="statsBody"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>最近运行</h2>
+          <span class="muted" id="runsMeta">--</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>状态</th><th>开始时间</th><th class="num">轮</th><th class="num">dist</th><th class="num">scale</th><th></th></tr>
+            </thead>
+            <tbody id="runsBody"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="detail-panel" id="runDetail">
+          <div class="card-head" style="margin-top:12px; margin-bottom:8px">
+            <h2 id="runDetailTitle">运行详情</h2>
+            <button class="btn small ghost" id="btnCloseDetail">关闭</button>
+          </div>
+          <div class="summary-line" id="runDetailSummary"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>阶段</th><th>目标</th><th>实测</th><th class="num">用时</th><th>结果</th></tr></thead>
+              <tbody id="runStagesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>黑匣子事件</h2>
+          <span class="muted" id="incidentsMeta">--</span>
+        </div>
+        <div class="incident-list" id="incidentsList"><div class="empty">加载中…</div></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>链路与最近一次急停</h2></div>
+        <div id="stopResult" class="muted" style="line-height:1.6">尚未触发急停。</div>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    car_host M3 · 无鉴权演示面板，默认仅监听 127.0.0.1；局域网访问需显式设置 bind_host:=0.0.0.0 并自行承担同网段可操作风险。
+  </footer>
+</div>
+<div id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const fmt = (v, n = 3) => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(n) : '--';
+  const fmtTime = (ms) => {
+    if (!ms) return '--';
+    const d = new Date(ms);
+    return d.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  const state = {
+    ws: null,
+    wsConnected: false,
+    reconnectMs: 500,
+    reconnectTimer: null,
+    pollTimer: null,
+    lastData: null,
+    lastDataAt: 0,
+    trail: [],
+    missionState: 'idle',
+    lastMissionState: 'idle',
+    historyTimer: null,
+    hold: null,
+    toastTimer: null
+  };
+
+  function toast(msg, kind = '') {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = 'show' + (kind ? ' ' + kind : '');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { el.className = ''; }, 3800);
+  }
+
+  function isMissionActive(s = state.missionState) {
+    return s === 'starting' || s === 'running' || s === 'cancel_requested';
+  }
+
+  async function requestJson(url, options = {}) {
+    const res = await fetch(url, options);
+    let body = null;
+    const text = await res.text();
+    try { body = text ? JSON.parse(text) : {}; } catch (_) { body = { message: text }; }
+    if (!res.ok) {
+      const err = new Error(body && (body.message || body.error) ? (body.message || body.error) : ('HTTP ' + res.status));
+      err.status = res.status;
+      err.body = body;
+      throw err;
+    }
+    return body;
+  }
+
+  async function postJson(url, payload) {
+    const options = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+    if (payload !== undefined) options.body = JSON.stringify(payload);
+    return requestJson(url, options);
+  }
+
+  function setPill(id, cls, text) {
+    const el = $(id);
+    el.classList.remove('ok', 'bad', 'warn');
+    if (cls) el.classList.add(cls);
+    if (text !== undefined) el.querySelector('b').textContent = text;
+  }
+
+  function updateLinks() {
+    if (state.wsConnected) {
+      setPill('pillWeb', 'ok', '已连接');
+    } else {
+      setPill('pillWeb', 'warn', '断开 · REST轮询');
+    }
+    const fresh = state.lastData && (Date.now() - state.lastDataAt < 2600);
+    if (!fresh) {
+      setPill('pillRobot', 'bad', state.lastData ? '数据过期' : '未知');
+    } else if (state.lastData.robot_link) {
+      setPill('pillRobot', 'ok', '在线');
+    } else {
+      setPill('pillRobot', 'bad', '离线');
+    }
+    const stale = !!state.lastData && (Date.now() - state.lastDataAt > 2600);
+    $('staleNote').classList.toggle('show', stale);
+    $('telemetryBody').classList.toggle('stale-dim', stale);
+  }
+
+  function formatProgress(stageNo, value, unitHint) {
+    if (!Number.isFinite(value)) return '--';
+    if (stageNo >= 5) return (value * 180 / Math.PI).toFixed(1) + '°';
+    return value.toFixed(3) + ' m';
+  }
+
+  function applyTelemetry(d) {
+    const t = d.telemetry || {};
+    const o = t.odom || {};
+    const st = t.status || {};
+    const b = t.battery || {};
+    $('xVal').textContent = fmt(o.x, 3);
+    $('yVal').textContent = fmt(o.y, 3);
+    $('yawVal').textContent = Number.isFinite(o.yaw) ? (o.yaw * 180 / Math.PI).toFixed(2) : '--';
+    $('vxVal').textContent = fmt(o.vx, 2);
+    $('vyVal').textContent = fmt(o.vy, 2);
+    $('wzVal').textContent = fmt(o.wz, 2);
+    $('odomHz').textContent = fmt(o.hz, 1);
+    $('odomAge').textContent = (o.age_ms === undefined || o.age_ms < 0) ? '--' : String(o.age_ms);
+    $('statusVal').textContent = st.seen ? String(st.value) : '--';
+    $('statusAge').textContent = (st.age_ms === undefined || st.age_ms < 0) ? '--' : String(st.age_ms);
+    $('voltVal').textContent = b.seen ? fmt(b.voltage, 2) : '--';
+    $('lowBat').textContent = st.seen ? (st.low_battery ? '是' : '否') : '--';
+
+    if (b.seen) {
+      const low = !!st.low_battery;
+      setPill('pillBattery', low ? 'warn' : 'ok', fmt(b.voltage, 2) + ' V');
+    } else {
+      setPill('pillBattery', '', '--');
+    }
+    $('pillFault').style.display = (st.seen && st.fault) ? 'inline-flex' : 'none';
+    if (d.web) $('wsClientsText').textContent = `${d.web.ws_clients}/${d.web.max_ws_clients}`;
+    $('lastUpdate').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+
+    if (o.seen && Number.isFinite(o.x) && Number.isFinite(o.y)) {
+      const last = state.trail[state.trail.length - 1];
+      if (!last || Math.hypot(o.x - last.x, o.y - last.y) > 0.004) {
+        state.trail.push({ x: o.x, y: o.y });
+        if (state.trail.length > 800) state.trail.shift();
+      }
+      $('trailMeta').textContent = `x ${fmt(o.x, 3)} m, y ${fmt(o.y, 3)} m, yaw ${(o.yaw * 180 / Math.PI).toFixed(1)}°`;
+      $('trailCount').textContent = state.trail.length + ' 点';
+      drawTrail(o);
+    }
+  }
+
+  function applyMission(m) {
+    if (!m) return;
+    const prev = state.lastMissionState;
+    state.missionState = m.state;
+    state.lastMissionState = m.state;
+
+    const badge = $('missionBadge');
+    const labels = {
+      idle: '待命', starting: '目标排队中', running: '执行中',
+      cancel_requested: '取消请求中', terminated: '已结束', cancel_unconfirmed: '取消未确认'
+    };
+    let cls = m.state;
+    if (m.state === 'terminated') cls = m.terminal_confirmed ? (m.success ? 'terminated ok' : 'terminated fail') : 'terminated cancel_unconfirmed';
+    badge.className = 'mission-badge ' + cls;
+    badge.textContent = labels[m.state] || m.state;
+    if (m.state === 'terminated') badge.textContent = m.success ? '已结束 · 成功' : (m.terminal_confirmed ? '已结束 · 未成功' : '已结束 · 未确认');
+
+    const active = isMissionActive(m.state);
+    $('btnStartMission').disabled = active || m.state === 'cancel_unconfirmed';
+    $('btnCancelMission').disabled = !active;
+    document.querySelectorAll('#dpad .btn').forEach((b) => {
+      if (b.dataset.vx === '0' && b.dataset.vy === '0' && b.dataset.wz === '0') return;
+      b.disabled = active || m.state === 'cancel_unconfirmed';
+    });
+
+    const g = m.goal || {};
+    const p = m.progress || {};
+    if (m.state !== 'idle') {
+      $('mGoal').textContent = `${g.repeats || 1}轮 · ${fmt(g.dist_m, 2)}m · ×${fmt(g.scale, 2)}`;
+    } else {
+      const repeats = $('inpRepeats').value || 1;
+      $('mGoal').textContent = `${repeats}轮 · ${$('inpDist').value || 0.5}m`;
+    }
+
+    if (p.stage_no > 0) {
+      $('mStage').textContent = `S${p.stage_no} ${p.stage_name || ''}`;
+      const target = p.stage_no <= 4 ? (g.dist_m || 0.5) : 2 * Math.PI;
+      const frac = clamp((p.progress || 0) / target, 0, 1);
+      const overall = clamp(((p.stage_no - 1) + frac) / 6 * 100, 0, 100);
+      $('missionProgress').style.width = overall.toFixed(1) + '%';
+      $('mProgressVal').textContent = formatProgress(p.stage_no, p.progress) + ' / ' + formatProgress(p.stage_no, target);
+      $('mElapsed').textContent = fmt(p.elapsed_s, 2) + ' s';
+      $('mRunIdx').textContent = `${p.run_idx || 0} / ${p.repeats || g.repeats || 1}`;
+    } else {
+      $('mStage').textContent = '--';
+      $('missionProgress').style.width = '0%';
+      $('mProgressVal').textContent = '--';
+      $('mElapsed').textContent = '--';
+      $('mRunIdx').textContent = '--';
+    }
+    $('mTerminal').textContent = m.terminal_confirmed ? '是' : (m.cancel_requested ? '等待中' : '否');
+    const err = $('missionError');
+    if (m.error) {
+      err.style.display = 'block';
+      err.textContent = m.error;
+    } else {
+      err.style.display = 'none';
+    }
+    if (m.summary) {
+      $('missionSummary').textContent = m.summary;
+      $('missionSummary').classList.remove('empty');
+    } else if (m.state === 'idle') {
+      $('missionSummary').textContent = '暂无执行记录。';
+    } else if (m.state === 'starting') {
+      $('missionSummary').textContent = '任务已提交，等待 Action 服务端接受…';
+    } else if (m.state === 'running') {
+      $('missionSummary').textContent = '执行中，完成后显示逐段汇总。';
+    } else if (m.state === 'cancel_requested') {
+      $('missionSummary').textContent = '取消请求已发出，等待 Action 终态确认…';
+    } else if (m.state === 'cancel_unconfirmed') {
+      $('missionSummary').textContent = '取消请求已发出，但未在超时内确认终态。物理停止由网关租约 + 固件看门狗兜底。';
+    }
+
+    if (m.state === 'terminated' && prev !== 'terminated') {
+      scheduleHistoryRefresh();
+    }
+  }
+
+  function applyLive(d) {
+    state.lastData = d;
+    state.lastDataAt = Date.now();
+    applyTelemetry(d);
+    applyMission(d.mission);
+    updateLinks();
+  }
+
+  function scheduleHistoryRefresh() {
+    clearTimeout(state.historyTimer);
+    state.historyTimer = setTimeout(() => { refreshHistory(); }, 450);
+  }
+
+  // ---------------- WebSocket + REST 轮询 ----------------
+  function connectWs() {
+    if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) return;
+    clearTimeout(state.reconnectTimer);
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws/live`);
+    state.ws = ws;
+    ws.onopen = () => {
+      if (state.ws !== ws) return;
+      state.wsConnected = true;
+      state.reconnectMs = 500;
+      stopPolling();
+      updateLinks();
+      refreshHistory();
+    };
+    ws.onmessage = (ev) => {
+      if (state.ws !== ws) return;
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.type === 'live') applyLive(d);
+        else if (d.type === 'error') toast(d.message || d.error || 'WebSocket 错误', 'warn');
+      } catch (e) {
+        console.warn('bad ws message', e);
+      }
+    };
+    ws.onclose = () => {
+      if (state.ws !== ws) return;
+      state.ws = null;
+      state.wsConnected = false;
+      updateLinks();
+      startPolling();
+      scheduleReconnect();
+    };
+    ws.onerror = () => {
+      try { ws.close(); } catch (_) {}
+    };
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(state.reconnectTimer);
+    const delay = Math.min(5000, state.reconnectMs) + Math.random() * 200;
+    state.reconnectTimer = setTimeout(connectWs, delay);
+    state.reconnectMs = Math.min(5000, state.reconnectMs * 2);
+  }
+
+  async function pollOnce() {
+    try {
+      const d = await requestJson('/api/status');
+      applyLive(d);
+    } catch (e) {
+      updateLinks();
+    }
+  }
+
+  function startPolling() {
+    if (state.pollTimer) return;
+    pollOnce();
+    state.pollTimer = setInterval(pollOnce, 1000);
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  // ---------------- 历史 / 统计 / 黑匣子 ----------------
+  function fmtValue(v, unit) {
+    if (!Number.isFinite(v)) return '--';
+    if (unit === 'rad') return (v * 180 / Math.PI).toFixed(1) + '°';
+    return v.toFixed(3) + ' m';
+  }
+
+  function statusTag(status) {
+    const cls = status === 'succeeded' ? 'succeeded' : (status === 'aborted' ? 'aborted' : (status === 'canceled' ? 'canceled' : ''));
+    return `<span class="status-tag ${cls}">${status || '--'}</span>`;
+  }
+
+  async function refreshHistory() {
+    const last = clamp(parseInt($('inpLast').value || '20', 10) || 20, 1, 100);
+    const [statsRes, runsRes, incRes] = await Promise.allSettled([
+      requestJson(`/api/stats?last=${last}`),
+      requestJson(`/api/runs?last=12`),
+      requestJson(`/api/incidents?last=12`)
+    ]);
+    if (statsRes.status === 'fulfilled') renderStats(statsRes.value);
+    else $('statsBody').innerHTML = `<tr><td colspan="7" class="empty">统计加载失败：${escapeHtml(statsRes.reason.message)}</td></tr>`;
+    if (runsRes.status === 'fulfilled') renderRuns(runsRes.value);
+    else $('runsBody').innerHTML = `<tr><td colspan="7" class="empty">运行记录加载失败：${escapeHtml(runsRes.reason.message)}</td></tr>`;
+    if (incRes.status === 'fulfilled') renderIncidents(incRes.value);
+    else $('incidentsList').innerHTML = `<div class="empty">事件加载失败：${escapeHtml(incRes.reason.message)}</div>`;
+  }
+
+  function renderStats(d) {
+    const stages = d.stages || [];
+    $('statsMeta').textContent = `最近 ${d.last} 轮：共 ${d.total_runs} 轮，成功 ${d.succeeded_runs} 轮（统计仅计成功轮）`;
+    if (!stages.length) {
+      $('statsBody').innerHTML = '<tr><td colspan="7" class="empty">没有成功轮次，暂无统计。</td></tr>';
+      return;
+    }
+    $('statsBody').innerHTML = stages.map((s) => `
+      <tr>
+        <td>S${s.stage_no} ${escapeHtml(s.name || '')}</td>
+        <td class="num">${s.count}</td>
+        <td class="num">${fmtValue(s.target, s.unit)}</td>
+        <td class="num">${fmtValue(s.mean_actual, s.unit)}</td>
+        <td class="num">${fmtValue(s.stddev, s.unit)}</td>
+        <td class="num">${fmtValue(s.max_abs_error, s.unit)}</td>
+        <td class="num">${fmt(s.mean_elapsed, 2)}s</td>
+      </tr>`).join('');
+  }
+
+  function renderRuns(d) {
+    const runs = d.runs || [];
+    $('runsMeta').textContent = `显示 ${runs.length} 条`;
+    if (!runs.length) {
+      $('runsBody').innerHTML = '<tr><td colspan="7" class="empty">暂无运行记录。</td></tr>';
+      return;
+    }
+    $('runsBody').innerHTML = runs.map((r) => `
+      <tr>
+        <td class="mono">#${r.id}</td>
+        <td>${statusTag(r.status)}</td>
+        <td class="mono">${fmtTime(r.started_at_ms)}</td>
+        <td class="num">${r.repeats}</td>
+        <td class="num">${fmt(r.dist_m, 2)}</td>
+        <td class="num">${fmt(r.scale, 2)}</td>
+        <td><button class="btn small ghost" data-run-id="${r.id}">详情</button></td>
+      </tr>`).join('');
+  }
+
+  function renderIncidents(d) {
+    const items = d.incidents || [];
+    $('incidentsMeta').textContent = `${items.length} 条`;
+    if (!items.length) {
+      $('incidentsList').innerHTML = '<div class="empty">暂无黑匣子事件。</div>';
+      return;
+    }
+    $('incidentsList').innerHTML = items.map((it) => `
+      <div class="incident">
+        <div class="top">
+          <span class="kind">${escapeHtml(it.kind || 'unknown')}</span>
+          <span class="muted mono">${fmtTime(it.ts_ms)}</span>
+        </div>
+        <div class="detail">run=${it.run_id === null ? '-' : it.run_id} · samples=${it.sample_count}</div>
+        <div class="detail">${escapeHtml(it.detail || '')}</div>
+      </div>`).join('');
+  }
+
+  async function loadRunDetail(id) {
+    try {
+      const d = await requestJson(`/api/runs/${id}`);
+      const run = d.run || {};
+      const stages = d.stages || [];
+      $('runDetail').classList.add('show');
+      $('runDetailTitle').textContent = `运行 #${run.id} 详情`;
+      $('runDetailSummary').textContent = `${run.status} · ${fmtTime(run.started_at_ms)} → ${fmtTime(run.finished_at_ms)} · repeats=${run.repeats} · dist=${fmt(run.dist_m, 2)}m · scale=${fmt(run.scale, 2)}`;
+      $('runStagesBody').innerHTML = stages.length ? stages.map((s) => `
+        <tr>
+          <td class="mono">${s.run_idx}.${s.stage_no}</td>
+          <td>${escapeHtml(s.name || '')}</td>
+          <td>${escapeHtml(s.target_desc || fmtValue(s.target_value, s.unit))}</td>
+          <td>${escapeHtml(s.actual_desc || fmtValue(s.actual_value, s.unit))}</td>
+          <td class="num">${fmt(s.elapsed_s, 2)}s</td>
+          <td>${s.ok ? '<span class="status-tag succeeded">ok</span>' : '<span class="status-tag aborted">fail</span>'}</td>
+        </tr>`).join('') : '<tr><td colspan="6" class="empty">没有阶段记录</td></tr>';
+      $('runDetail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (e) {
+      toast('加载详情失败：' + e.message, 'error');
+    }
+  }
+
+  // ---------------- 操作 ----------------
+  async function startMission() {
+    const payload = {
+      repeats: parseInt($('inpRepeats').value, 10),
+      dist_m: parseFloat($('inpDist').value),
+      scale: parseFloat($('inpScale').value)
+    };
+    try {
+      const d = await postJson('/api/mission', payload);
+      toast(d.message || '任务已提交');
+    } catch (e) {
+      toast('启动失败：' + e.message, 'error');
+    }
+  }
+
+  async function cancelMission() {
+    try {
+      const d = await postJson('/api/mission/cancel');
+      toast(d.message || '取消请求已发出，等待终态确认', 'warn');
+    } catch (e) {
+      toast('取消失败：' + e.message, 'error');
+    }
+  }
+
+  async function emergencyStop() {
+    try {
+      const d = await postJson('/api/stop');
+      const lines = [
+        `急停请求已发出（cancel_requested=${d.cancel_requested}, revoke_ok=${d.revoke_ok}）`,
+        `任务状态：${d.mission_state}，终态已确认：${d.terminal_confirmed ? '是' : '否'}`,
+        d.note || '物理停止由网关租约与固件看门狗兜底，未确认物理已停。'
+      ];
+      $('stopResult').innerHTML = lines.map((l) => `<div>${escapeHtml(l)}</div>`).join('');
+      toast(lines[0] + ' · ' + (d.terminal_confirmed ? '终态已确认' : '等待终态确认'), d.terminal_confirmed ? 'warn' : 'error');
+      scheduleHistoryRefresh();
+    } catch (e) {
+      toast('急停请求失败：' + e.message, 'error');
+    }
+  }
+
+  // ---------------- 手动控制（按住循环发指令） ----------------
+  async function sendCmd(vx, vy, wz, leaseMs = 300) {
+    try {
+      await postJson('/api/cmd', { vx, vy, wz, lease_ms: leaseMs });
+    } catch (e) {
+      // 被令牌仲裁拒绝/服务不可用时不打断按键，但提示一次
+      if (!state.cmdErrorAt || Date.now() - state.cmdErrorAt > 1500) {
+        state.cmdErrorAt = Date.now();
+        toast('手动指令被拒绝：' + e.message, 'warn');
+      }
+    }
+  }
+
+  async function holdLoop() {
+    const h = state.hold;
+    if (!h) return;
+    await sendCmd(h.vx, h.vy, h.wz, 300);
+    if (state.hold !== h) return;
+    h.timer = setTimeout(holdLoop, 100);
+  }
+
+  function startHold(btn, ev) {
+    if (ev) ev.preventDefault();
+    if (isMissionActive() || state.missionState === 'cancel_unconfirmed') {
+      toast('验收任务活动期间禁止手动控制，请先取消任务', 'warn');
+      return;
+    }
+    const vx = parseFloat(btn.dataset.vx || '0');
+    const vy = parseFloat(btn.dataset.vy || '0');
+    const wz = parseFloat(btn.dataset.wz || '0');
+    if (vx === 0 && vy === 0 && wz === 0) {
+      stopHold();
+      return;
+    }
+    stopHold(false);
+    state.hold = { btn, vx, vy, wz, timer: null };
+    btn.classList.add('active');
+    holdLoop();
+  }
+
+  function stopHold(sendZero = true) {
+    const h = state.hold;
+    if (!h) {
+      if (sendZero && !isMissionActive() && state.missionState !== 'cancel_unconfirmed') {
+        sendCmd(0, 0, 0, 100);
+      }
+      return;
+    }
+    state.hold = null;
+    clearTimeout(h.timer);
+    h.btn.classList.remove('active');
+    if (sendZero && !isMissionActive() && state.missionState !== 'cancel_unconfirmed') {
+      sendCmd(0, 0, 0, 100);
+    }
+  }
+
+  // ---------------- 轨迹绘制 ----------------
+  function drawTrail(odom) {
+    const canvas = $('trailCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(280, rect.width);
+    const h = Math.max(220, rect.height);
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    let extent = 1.5;
+    for (const p of state.trail) extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y));
+    if (odom) extent = Math.max(extent, Math.abs(odom.x), Math.abs(odom.y));
+    extent = Math.min(10, extent + 0.35);
+    const pad = 18;
+    const scale = Math.min((w - pad * 2) / (extent * 2), (h - pad * 2) / (extent * 2));
+    const cx = w / 2;
+    const cy = h / 2;
+    const sx = (x) => cx + x * scale;
+    const sy = (y) => cy - y * scale;
+
+    // 网格
+    ctx.lineWidth = 1;
+    ctx.font = '10px ui-monospace, monospace';
+    const step = extent > 4 ? 1 : 0.5;
+    for (let g = -Math.floor(extent / step) * step; g <= extent + 1e-6; g += step) {
+      const isAxis = Math.abs(g) < 1e-6;
+      ctx.strokeStyle = isAxis ? 'rgba(148,163,184,.34)' : 'rgba(51,65,85,.34)';
+      ctx.beginPath(); ctx.moveTo(sx(g), pad); ctx.lineTo(sx(g), h - pad); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pad, sy(g)); ctx.lineTo(w - pad, sy(g)); ctx.stroke();
+      if (isAxis) {
+        ctx.fillStyle = 'rgba(148,163,184,.6)';
+        ctx.fillText(g.toFixed(1) + 'm', sx(g) + 3, h - 6);
+        ctx.fillText(g.toFixed(1) + 'm', 4, sy(g) - 3);
+      }
+    }
+
+    // 轨迹
+    if (state.trail.length > 1) {
+      ctx.strokeStyle = 'rgba(56,189,248,.88)';
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      state.trail.forEach((p, i) => {
+        const X = sx(p.x), Y = sy(p.y);
+        if (i === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
+      });
+      ctx.stroke();
+      // 起点
+      const p0 = state.trail[0];
+      ctx.fillStyle = 'rgba(52,211,153,.95)';
+      ctx.beginPath(); ctx.arc(sx(p0.x), sy(p0.y), 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // 当前机器人
+    if (odom && Number.isFinite(odom.x) && Number.isFinite(odom.y)) {
+      const X = sx(odom.x), Y = sy(odom.y);
+      const yaw = odom.yaw || 0;
+      const L = 11;
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(X + Math.cos(yaw) * L, Y - Math.sin(yaw) * L);
+      ctx.lineTo(X + Math.cos(yaw + 2.5) * L * 0.7, Y - Math.sin(yaw + 2.5) * L * 0.7);
+      ctx.lineTo(X + Math.cos(yaw - 2.5) * L * 0.7, Y - Math.sin(yaw - 2.5) * L * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(251,191,36,.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(X, Y, 18, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // ---------------- 事件绑定 ----------------
+  function bind() {
+    $('btnStartMission').addEventListener('click', startMission);
+    $('btnCancelMission').addEventListener('click', cancelMission);
+    $('btnStop').addEventListener('click', emergencyStop);
+    $('btnStopTop').addEventListener('click', emergencyStop);
+    $('btnRefresh').addEventListener('click', refreshHistory);
+    $('inpLast').addEventListener('change', refreshHistory);
+    $('btnClearTrail').addEventListener('click', () => {
+      state.trail = [];
+      $('trailCount').textContent = '0 点';
+      drawTrail(state.lastData && state.lastData.telemetry ? state.lastData.telemetry.odom : null);
+    });
+    $('btnCloseDetail').addEventListener('click', () => $('runDetail').classList.remove('show'));
+    $('runsBody').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button[data-run-id]');
+      if (btn) loadRunDetail(btn.dataset.runId);
+    });
+
+    const dpad = $('dpad');
+    dpad.addEventListener('pointerdown', (ev) => {
+      const btn = ev.target.closest('button');
+      if (!btn || btn.disabled) return;
+      startHold(btn, ev);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((name) => {
+      dpad.addEventListener(name, () => stopHold(true));
+    });
+    window.addEventListener('blur', () => stopHold(true));
+    dpad.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+    window.addEventListener('resize', () => drawTrail(state.lastData && state.lastData.telemetry ? state.lastData.telemetry.odom : null));
+  }
+
+  bind();
+  setInterval(updateLinks, 500);
+  refreshHistory();
+  connectWs();
+  drawTrail(null);
+})();
+</script>
+</body>
+</html>

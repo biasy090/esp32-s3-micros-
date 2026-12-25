@@ -1,0 +1,8 @@
+string source   # "manual" | "mission"
+float64 vx
+float64 vy
+float64 wz
+float64 lease_s  # <=0 uses default token lease
+---
+bool accepted
+string reason

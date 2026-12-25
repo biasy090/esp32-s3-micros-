@@ -37,8 +37,12 @@
 #include "encoder_hal.h"
 #include "speed_loop.h"
 #include "kinematics.h"
+#include "chassis_ctrl.h"
+#include "odom.h"
 #include "battery_mon.h"
 #include "battery_guard.h"
+#include "imu_hal.h"
+#include "imu_attitude.h"
 
 #define TAG "CAR_ROS"
 
@@ -47,15 +51,18 @@
 
 //==================== 接口参数 ====================
 #define ROS_DOMAIN_ID        0
-#define CMD_VEL_TIMEOUT_MS   500     // 超过此时长没收到 cmd_vel → 刹车（安全）
+#define CMD_VEL_TIMEOUT_MS   300     // 超过此时长没收到 cmd_vel → 刹车（与 speed_task 本地看门狗阈值一致）
+                                     // 注意：本回调跑在 micro-ROS 任务里；真正独立兜底在 speed_task 的 300ms 看门狗
 #define ODOM_PERIOD_MS       100     // 里程计发布 10Hz
 #define VXY_LIMIT_MPS        0.60f   // 指令限幅（2026-11-29 用户三档 0.2/0.4/0.6）
 #define WZ_LIMIT_RPS         2.00f
 
 //==================== 上电探针（与 test_11 相同）====================
-static const int k_probe_duty[] = {160, 200, 220, 240};
+// 探针占空比递进：旧版最高只到 240(60%)，电池偏低/静摩擦大时 240 可能刚好点不着，
+// 导致 FL 一类“临界轮”被误判为没转起来。扩到上限 300(75%) 并逐级打印计数，方便定位。
+static const int k_probe_duty[] = {160, 200, 240, 260, 280, 300};
 #define PROBE_LEVELS     (sizeof(k_probe_duty)/sizeof(k_probe_duty[0]))
-#define PROBE_MS         250
+#define PROBE_MS         300
 #define PROBE_COAST_MS   120
 #define PROBE_SETTLE_MS  300
 #define PROBE_MIN_COUNTS 30
@@ -74,6 +81,8 @@ static int32_t probe_wheel(int idx)
         motor_hal_stop(idx, true);
         vTaskDelay(pdMS_TO_TICKS(PROBE_COAST_MS));
         int32_t d = encoder_hal_raw(idx) - c0;
+        ESP_LOGI(TAG, "  探针 %s duty=%d (%2.0f%%) 计数 %+ld",
+                 k_name[idx], k_probe_duty[lv], 100.0f * k_probe_duty[lv] / 400.0f, (long)d);
         if (labs((long)d) > labs((long)best)) best = d;
     }
     return best;
@@ -125,11 +134,7 @@ static struct {
 // 滑行/刹车模式（teleop j 键切换）：true=零速时滑行(coast)，false=零速时刹车(brake)
 static bool s_coast = false;
 
-static struct {
-    double x, y, yaw;
-    int64_t last_us;
-} s_odom;
-
+// 里程计本体在 odom.c，由 10ms 速度环任务每周期积分；ROS 定时器只做 10Hz 发布
 static rcl_publisher_t s_odom_pub;
 static nav_msgs__msg__Odometry s_odom_msg;
 static char s_frame_odom[] = "odom";
@@ -156,17 +161,32 @@ static void cmd_vel_callback(const void *msgin)
 {
     const geometry_msgs__msg__Twist *t = (const geometry_msgs__msg__Twist *)msgin;
 
+    // 喂狗（L0）：记录指令到达时间戳；10ms 实时任务发现超时就本地刹车，
+    // 即使本任务/通信栈后面卡死也不影响安全兜底。
+    speed_loop_kick();
+
     s_cmd.vx = clampf((float)t->linear.x,  VXY_LIMIT_MPS);
     s_cmd.vy = clampf((float)t->linear.y,  VXY_LIMIT_MPS);
     s_cmd.wz = clampf((float)t->angular.z, WZ_LIMIT_RPS);
     s_cmd.last_us = esp_timer_get_time();
     s_cmd.active = true;
 
-    float wheel[WHEEL_NUM];
-    kinematics_inverse(s_cmd.vx, s_cmd.vy, s_cmd.wz, wheel);
-    speed_loop_set_target(wheel);
+    // 首次收到非零运动指令：把此刻车头朝向定为 0°
+    // （上电自检把车轮架空转、之后再把车放下来，车头朝向必然变过，误差在这里一次性消掉）
+    static bool s_origin_done = false;
+    bool nonzero = (s_cmd.vx != 0.0f || s_cmd.vy != 0.0f || s_cmd.wz != 0.0f);
+    if (!s_origin_done && nonzero) {
+        s_origin_done = true;
+        speed_loop_reset_origin();   // 下一个 10ms 周期里清 IMU yaw、odom、外环基准
+        ESP_LOGI(TAG, "首条运动指令：以当前车头为 0° 重置航向/里程计原点");
+    }
+
+    // 只把车体系指令交给外环（chassis_ctrl）：航向保持 + 速度 PI 修正 + 全向逆解都在 10ms 任务里做
+    chassis_ctrl_set_cmd(s_cmd.vx, s_cmd.vy, s_cmd.wz);
     if (s_cmd.vx == 0.0f && s_cmd.vy == 0.0f && s_cmd.wz == 0.0f) {
         speed_loop_stop(!s_coast);   // 零速指令：按模式刹车或滑行
+    } else {
+        speed_loop_set_running(true);
     }
 }
 
@@ -177,10 +197,9 @@ static void coast_callback(const void *msgin)
     ESP_LOGI(TAG, "停止模式切换：%s", s_coast ? "滑行 coast" : "刹车 brake");
     if (s_coast) {
         speed_loop_stop(false);
-    } else if (s_cmd.active) {
-        float wheel[WHEEL_NUM];
-        kinematics_inverse(s_cmd.vx, s_cmd.vy, s_cmd.wz, wheel);
-        speed_loop_set_target(wheel);
+    } else if (s_cmd.active && (s_cmd.vx != 0.0f || s_cmd.vy != 0.0f || s_cmd.wz != 0.0f)) {
+        chassis_ctrl_set_cmd(s_cmd.vx, s_cmd.vy, s_cmd.wz);
+        speed_loop_set_running(true);
     } else {
         speed_loop_stop(true);
     }
@@ -221,30 +240,20 @@ static void odom_timer_callback(rcl_timer_t *timer, int64_t last_call_time)
                  st.fault ? " FAULT" : "");
     }
 
-    float vx, vy, wz;
-    kinematics_forward(st.measured, &vx, &vy, &wz);
-
-    float dt = (s_odom.last_us == 0) ? 0.0f : (float)(now - s_odom.last_us) * 1e-6f;
-    s_odom.last_us = now;
-    if (dt > 0.0f && dt < 0.5f) {
-        float c = cosf((float)s_odom.yaw), s = sinf((float)s_odom.yaw);
-        s_odom.x   += (vx * c - vy * s) * dt;
-        s_odom.y   += (vx * s + vy * c) * dt;
-        s_odom.yaw += wz * dt;
-        if (s_odom.yaw > M_PI)  s_odom.yaw -= 2.0 * M_PI;
-        if (s_odom.yaw < -M_PI) s_odom.yaw += 2.0 * M_PI;
-    }
+    // ---- 里程计快照（10ms 速度环已每周期积分，这里只取快照发布 10Hz）----
+    odom_state_t od;
+    odom_get(&od);
 
     // ---- 填消息 ----
     s_odom_msg.header.stamp.sec     = (int32_t)(now / 1000000);
     s_odom_msg.header.stamp.nanosec = (uint32_t)((now % 1000000) * 1000);
-    s_odom_msg.pose.pose.position.x = s_odom.x;
-    s_odom_msg.pose.pose.position.y = s_odom.y;
-    s_odom_msg.pose.pose.orientation.z = sin(s_odom.yaw * 0.5);
-    s_odom_msg.pose.pose.orientation.w = cos(s_odom.yaw * 0.5);
-    s_odom_msg.twist.twist.linear.x  = vx;
-    s_odom_msg.twist.twist.linear.y  = vy;
-    s_odom_msg.twist.twist.angular.z = wz;
+    s_odom_msg.pose.pose.position.x = od.x;
+    s_odom_msg.pose.pose.position.y = od.y;
+    s_odom_msg.pose.pose.orientation.z = sin((double)od.yaw * 0.5);
+    s_odom_msg.pose.pose.orientation.w = cos((double)od.yaw * 0.5);
+    s_odom_msg.twist.twist.linear.x  = od.vx;
+    s_odom_msg.twist.twist.linear.y  = od.vy;
+    s_odom_msg.twist.twist.angular.z = od.wz;
 
     RCSOFTCHECK(rcl_publish(&s_odom_pub, &s_odom_msg, NULL));
 
@@ -258,6 +267,14 @@ static void odom_timer_callback(rcl_timer_t *timer, int64_t last_call_time)
         s_status_msg.data = (g.low ? 1 : 0) | (st.fault ? 2 : 0);
         RCSOFTCHECK(rcl_publish(&s_volt_pub, &s_volt_msg, NULL));
         RCSOFTCHECK(rcl_publish(&s_status_pub, &s_status_msg, NULL));
+
+        // IMU 对照日志 1Hz：陀螺 yaw / 编码器 yaw / 瞬时角速度
+        imu_att_state_t is;
+        if (imu_attitude_get(&is)) {
+            ESP_LOGI(TAG, "IMU yaw=%+.1f enc=%+.1f gz=%+.2f tilt=%.1f/%.1f",
+                     is.yaw_deg, od.yaw_enc * 57.29578f, is.gz_dps,
+                     is.roll_deg, is.pitch_deg);
+        }
     }
 }
 
@@ -358,15 +375,49 @@ static void micro_ros_task(void *arg)
     vTaskDelete(NULL);
 }
 
+//==================== IMU 采集任务（100Hz，只做陀螺积分航向）====================
+static void imu_task(void *arg)
+{
+    (void)arg;
+    TickType_t last_wake = xTaskGetTickCount();
+    uint32_t err_log_div = 0;
+    while (1) {
+        imu_sample_t s;
+        if (imu_hal_read(&s) == ESP_OK) {
+            imu_attitude_update(&s);
+        } else if ((++err_log_div % 100) == 0) {
+            ESP_LOGW(TAG, "IMU 读失败（累计 %lu 次）", (unsigned long)imu_hal_error_count());
+        }
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(IMU_PERIOD_MS));
+    }
+}
+
 void app_main(void)
 {
     printf("hello yahboom\n");
+
+    // 上电第一件事：车体静止 → 标 IMU 陀螺零偏（支架略歪，每次开机都必须重标）
+    imu_attitude_cfg_t imu_cfg;
+    bool imu_ok = false;
+    if (imu_hal_init() == ESP_OK && imu_attitude_calibrate(200, &imu_cfg) == ESP_OK) {
+        imu_attitude_init(&imu_cfg);
+        imu_ok = true;
+    } else {
+        ESP_LOGW(TAG, "IMU 不可用/标定失败，航向退回编码器积分");
+    }
 
     if (!chassis_bringup()) {
         ESP_LOGE(TAG, "底盘自检失败，停机（检查电池/排线/悬空状态）");
         while (1) vTaskDelay(pdMS_TO_TICKS(1000));
     }
     battery_guard_start();   // 自检通过=电池真接通，才武装低压报警
+
+    if (imu_ok) {
+        // 自检期间轮子空转过，陀螺积分里已有残余角度：从 0 起算，再起 100Hz 采集任务
+        imu_attitude_zero_yaw();
+        xTaskCreatePinnedToCore(imu_task, "imu_task", 4096, NULL, 7, NULL, 0);
+        ESP_LOGI(TAG, "IMU 任务启动：100Hz 陀螺积分航向（已清零，融入 /odom）");
+    }
 
     ESP_ERROR_CHECK(uros_network_interface_initialize());
     esp_wifi_set_ps(WIFI_PS_NONE);   // micro-ROS 对延迟敏感，关省电

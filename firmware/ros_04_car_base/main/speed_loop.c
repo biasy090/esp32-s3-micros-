@@ -1,17 +1,27 @@
 #include "speed_loop.h"
 #include "motor_hal.h"
 #include "encoder_hal.h"
+#include "odom.h"
+#include "chassis_ctrl.h"
+#include "imu_attitude.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "pid_ctrl.h"
 
 #define TAG "SPEED_LOOP"
+
+//==================== 安全看门狗（本地兜底）====================
+// 独立于 micro-ROS 任务：cmd_vel 回调只负责喂狗，判断放在 10ms 实时任务 speed_task。
+// 即使 gateway 崩溃、agent 被杀、WiFi 断开、micro-ROS 任务卡死，本任务仍会刹车。
+#define CMD_WATCHDOG_MS     300U   // 超过这么久没收到 cmd_vel → 本地刹车（与 main.c 超时一致）
 
 //==================== PID 参数（沿用 test_08 整定值）====================
 #define PID_KP      1.2f
@@ -53,17 +63,27 @@
 // 脉冲换算：m/s → 每控制周期的脉冲数
 #define PULSE_PER_PERIOD     (PULSE_PER_METER * SPEED_PERIOD_S)
 
+// 实测速度的 50ms 滑窗平均（5 个 10ms 周期）：
+//   10ms 周期只有 ~11 个脉冲，单周期读数受脉冲量化和调度抖动影响很大；
+//   内环 PID 仍用原始脉冲（不加滞后），仅 对外报告/里程计/外环 用滑窗平均。
+#define MEAS_WIN_CYCLES      5
+
 static const float k_sign_mot[WHEEL_NUM] = MOTOR_SIGN;
 static const char *const k_wheel_name[WHEEL_NUM] = {"FL左前", "RL左后", "FR右前", "RR右后"};
 
 static pid_ctrl_block_handle_t s_pid[WHEEL_NUM];
 static float   s_sign_enc[WHEEL_NUM];
 static float   s_target_mps[WHEEL_NUM];   // ramp 后的当周期目标
-static float   s_cmd_target[WHEEL_NUM];   // 上层下发的最终目标
 static volatile float s_measured[WHEEL_NUM];
 static volatile int   s_duty[WHEEL_NUM];
 static volatile bool  s_enabled = false;
 static volatile bool  s_fault = false;
+static volatile bool  s_origin_reset_req = false;   // 待执行的原点重置（由 speed_task 消费）
+static volatile uint32_t s_last_kick_ms = 0;        // 最近一次收到 cmd_vel 的毫秒时间戳（单写单读，32 位对齐）
+static volatile bool  s_kick_valid = false;         // 上电后是否收到过 cmd_vel
+static float   s_meas_hist[WHEEL_NUM][MEAS_WIN_CYCLES];
+static float   s_meas_sum[WHEEL_NUM];
+static int     s_meas_idx = 0;
 static char    s_fault_msg[48] = "";
 
 static int s_stall_ms[WHEEL_NUM];
@@ -134,7 +154,6 @@ esp_err_t speed_loop_init(const float enc_sign[WHEEL_NUM])
         if (err != ESP_OK) return err;
         s_sign_enc[i] = enc_sign[i];
         s_target_mps[i] = 0.0f;
-        s_cmd_target[i] = 0.0f;
         s_measured[i] = 0.0f;
         s_duty[i] = 0;
         s_stall_ms[i] = 0;
@@ -142,8 +161,15 @@ esp_err_t speed_loop_init(const float enc_sign[WHEEL_NUM])
     }
 
     encoder_hal_reset_delta();
+    memset(s_meas_hist, 0, sizeof(s_meas_hist));
+    memset(s_meas_sum, 0, sizeof(s_meas_sum));
+    s_meas_idx = 0;
+    s_kick_valid = false;
+    s_last_kick_ms = 0;
     s_fault = false;
     s_enabled = false;
+    odom_reset();          // 每次上电自检从头计里程
+    chassis_ctrl_reset();  // 外环积分清零、航向基准对齐当前车头
 
     xTaskCreatePinnedToCore(speed_task, "speed_task", 4096, NULL, 12, NULL, 1);
     ESP_LOGI(TAG, "速度闭环已启动：周期 %dms，PPM=%.0f 脉冲/米", SPEED_PERIOD_MS, PULSE_PER_METER);
@@ -153,12 +179,62 @@ esp_err_t speed_loop_init(const float enc_sign[WHEEL_NUM])
 static void speed_task(void *arg)
 {
     TickType_t last_wake = xTaskGetTickCount();
+    int64_t last_us = 0;
     for (;;) {
-        for (int i = 0; i < WHEEL_NUM; i++) {
-            int32_t raw_delta = encoder_hal_delta_raw(i);
-            float mps = s_sign_enc[i] * (float)raw_delta / PULSE_PER_PERIOD;
-            s_measured[i] = mps;
+        // ---- 0) 延迟原点重置：把“当前车头朝向”定为 0°，里程计清零 ----
+        // 上电自检转轮子 / 人工把车搬上放下都会改变车头朝向，所以真正的原点
+        // 放在“收到第一条运动指令”这一刻，在 speed_task 上下文里一次性完成。
+        if (s_origin_reset_req) {
+            s_origin_reset_req = false;
+            imu_attitude_zero_yaw();   // 陀螺积分 yaw 归 0
+            odom_reset();              // x/y/yaw/编码器 yaw 全清
+            chassis_ctrl_reset();      // 外环积分清零、航向保持基准对齐 0°
+            last_us = 0;               // 丢掉跨重置的 dt，避免第一周期拿旧时间戳积分
+            ESP_LOGI(TAG, "原点重置：以当前车头为 0°，航向/里程计已清零");
+        }
 
+        // 用实际时间戳算 dt（任务抖动不会积累成里程计误差）
+        int64_t now_us = esp_timer_get_time();
+        float dt_s = (last_us == 0) ? 0.0f : (float)(now_us - last_us) * 1e-6f;
+        last_us = now_us;
+
+        // ---- 0.5) 本地安全看门狗（L0，独立于 micro-ROS 任务）----
+        // 无符号减法天然处理 49.7 天回绕；只要使能且超时没喂狗就本地刹车。
+        {
+            uint32_t now_ms = (uint32_t)(now_us / 1000);
+            bool link_lost = (!s_kick_valid) ||
+                             ((uint32_t)(now_ms - s_last_kick_ms) > CMD_WATCHDOG_MS);
+            if (s_enabled && link_lost) {
+                speed_loop_stop(true);   // s_enabled=false + 目标清零 + 刹车
+                ESP_LOGW(TAG, "指令看门狗：超过 %u ms 未收到 cmd_vel，本地刹车", (unsigned)CMD_WATCHDOG_MS);
+            }
+        }
+
+        // ---- 1) 每轮读编码器 → 实测线速度（50ms 滑窗平均，抗 10ms 量化/抖动）----
+        int32_t raw[WHEEL_NUM];
+        for (int i = 0; i < WHEEL_NUM; i++) {
+            raw[i] = encoder_hal_delta_raw(i);
+            s_meas_sum[i] -= s_meas_hist[i][s_meas_idx];
+            s_meas_hist[i][s_meas_idx] = (float)raw[i];
+            s_meas_sum[i] += (float)raw[i];
+            s_measured[i] = s_sign_enc[i] * (s_meas_sum[i] / MEAS_WIN_CYCLES) / PULSE_PER_PERIOD;
+        }
+        s_meas_idx = (s_meas_idx + 1) % MEAS_WIN_CYCLES;
+
+        // ---- 2) 里程计（10ms 中点法积分）----
+        odom_update((const float *)s_measured, dt_s);
+
+        // ---- 3) 车体外环：航向保持 + 速度 PI 修正 → 四轮目标 ----
+        float wheel_cmd[WHEEL_NUM] = {0};
+        if (s_enabled) {
+            chassis_ctrl_step(dt_s, wheel_cmd);
+        } else {
+            // 停机期间积分清零、航向基准跟随当前车头
+            chassis_ctrl_reset();
+        }
+
+        // ---- 4) 逐轮内环：ramp + 死区前馈 + 增量 PID + 保护 ----
+        for (int i = 0; i < WHEEL_NUM; i++) {
             if (!s_enabled) {
                 // 停机由 stop()/探针 统一下发刹车，本任务不再每周期改写（否则刹车被打回滑行）
                 s_duty[i] = 0;
@@ -167,14 +243,16 @@ static void speed_task(void *arg)
                 continue;
             }
 
+            float mps = s_measured[i];
+
             // ---- 目标斜率 ramp：四轮同步爬升，消起步异步偏航 ----
-            float d = s_cmd_target[i] - s_target_mps[i];
+            float d = wheel_cmd[i] - s_target_mps[i];
             if (d > SLEW_STEP) d = SLEW_STEP;
             if (d < -SLEW_STEP) d = -SLEW_STEP;
             s_target_mps[i] += d;
 
             float target_pulse = s_target_mps[i] * PULSE_PER_PERIOD;
-            float meas_pulse = s_sign_enc[i] * (float)raw_delta;
+            float meas_pulse = s_sign_enc[i] * (float)raw[i];
             float err = target_pulse - meas_pulse;
 
             // ---- 死区前馈：只用“起步占空比”把死区顶过去，剩下的交给 PID ----
@@ -223,17 +301,23 @@ static void speed_task(void *arg)
     }
 }
 
-void speed_loop_set_target(const float wheel_target[WHEEL_NUM])
+void speed_loop_set_running(bool run)
 {
     if (s_fault) return;
-    for (int i = 0; i < WHEEL_NUM; i++) {
-        // 该组件没有 reset 接口，只能靠“微调量限幅 ±TRIM_MAX”把历史状态压住
-        s_cmd_target[i] = wheel_target[i];
-        s_stall_ms[i] = 0;
-        s_sat_ms[i] = 0;
+    if (!run) {
+        s_enabled = false;
+        return;
     }
-    encoder_hal_reset_delta();
-    s_enabled = true;
+    if (!s_enabled) {
+        // 停机→起步的边沿：清 ramp 与保护计时，重置编码器增量基准
+        for (int i = 0; i < WHEEL_NUM; i++) {
+            s_target_mps[i] = 0.0f;
+            s_stall_ms[i] = 0;
+            s_sat_ms[i] = 0;
+        }
+        encoder_hal_reset_delta();
+        s_enabled = true;
+    }
 }
 
 void speed_loop_stop(bool brake)
@@ -241,7 +325,6 @@ void speed_loop_stop(bool brake)
     s_enabled = false;
     for (int i = 0; i < WHEEL_NUM; i++) {
         s_target_mps[i] = 0.0f;
-        s_cmd_target[i] = 0.0f;
     }
     motor_hal_stop_all(brake);
 }
@@ -269,4 +352,18 @@ void speed_loop_get(speed_status_t *st)
     st->enabled = s_enabled;
     st->fault = s_fault;
     snprintf(st->fault_msg, sizeof(st->fault_msg), "%s", s_fault_msg);
+}
+
+void speed_loop_reset_origin(void)
+{
+    // 只置标志，真正的清零在下一次 speed_task（10ms 内）里做，
+    // 保证和 odom_update / chassis_ctrl_step 在同一个任务上下文里顺序执行。
+    s_origin_reset_req = true;
+}
+
+void speed_loop_kick(void)
+{
+    // 在 cmd_vel 回调（core0）里调用；speed_task（core1）读，32 位对齐访问无需临界区
+    s_last_kick_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    s_kick_valid = true;
 }
